@@ -1,0 +1,104 @@
+import sqlite3
+from flask import Flask, request, jsonify
+from datetime import datetime
+
+app = Flask(__name__)
+
+# Настройка базы данных SQLite
+DB_NAME = "messenger.db"
+
+def get_db():
+    conn = sqlite3.connect(DB_NAME)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+# Инициализация таблиц
+with get_db() as conn:
+    conn.execute("CREATE TABLE IF NOT EXISTS users (uid TEXT PRIMARY KEY, username TEXT, is_registered BOOLEAN)")
+    conn.execute("CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, sender_id TEXT, receiver_id TEXT, text TEXT, is_audio BOOLEAN, time TEXT)")
+
+@app.route('/')
+def index():
+    return """
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Star Messenger</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        :root { --bg-color: #0f111a; --panel-bg: rgba(30, 34, 50, 0.5); --glass-border: rgba(255, 255, 255, 0.06); --accent-gradient: linear-gradient(135deg, #00c6ff, #0072ff); --msg-in: #222634; --msg-out: #0072ff; }
+        body { background: var(--bg-color); color: white; font-family: sans-serif; margin: 0; display: flex; justify-content: center; align-items: center; min-height: 100vh; }
+        #authContainer { display: flex; flex-direction: column; align-items: center; width: 100%; max-width: 320px; }
+        .auth-box { background: #191c26; padding: 30px; border-radius: 32px; width: 100%; text-align: center; }
+        .btn-primary { width: 100%; padding: 16px; border-radius: 18px; border: none; background: var(--accent-gradient); color: white; font-weight: bold; cursor: pointer; }
+        #appContainer { display: none; width: 100%; max-width: 480px; height: 100vh; background: var(--bg-color); flex-direction: column; }
+        .chat-messages-area { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 10px; }
+        .msg-bubble { max-width: 75%; padding: 12px; border-radius: 20px; font-size: 15px; }
+        .incoming { background: var(--msg-in); align-self: flex-start; }
+        .outgoing { background: var(--msg-out); align-self: flex-end; }
+        .chat-input-panel { background: var(--panel-bg); padding: 15px; display: flex; gap: 10px; }
+        input { flex: 1; padding: 10px; border-radius: 20px; border: 1px solid var(--glass-border); background: #11131a; color: white; }
+    </style>
+</head>
+<body>
+    <div id="authContainer">
+        <div class="auth-box">
+            <h2>Star Messenger</h2>
+            <input type="text" id="phone" placeholder="Ваш ID/Телефон" style="width:90%; padding:10px; margin-bottom:10px;">
+            <button class="btn-primary" onclick="enterApp()">Войти</button>
+        </div>
+    </div>
+    <div id="appContainer">
+        <div id="msgArea" class="chat-messages-area"></div>
+        <div class="chat-input-panel">
+            <input type="text" id="msgInput" placeholder="Сообщение...">
+            <button onclick="sendMessage()"><i class="fa-solid fa-paper-plane"></i></button>
+        </div>
+    </div>
+    <script>
+        let currentUser = '';
+        let partner = 'test_user';
+        function enterApp() {
+            currentUser = document.getElementById('phone').value;
+            document.getElementById('authContainer').style.display = 'none';
+            document.getElementById('appContainer').style.display = 'flex';
+            setInterval(loadMessages, 2000);
+        }
+        function sendMessage() {
+            let text = document.getElementById('msgInput').value;
+            fetch('/api/messages/send', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({sender_id: currentUser, receiver_id: partner, text: text, is_audio: false})
+            }).then(() => { document.getElementById('msgInput').value = ''; loadMessages(); });
+        }
+        function loadMessages() {
+            fetch(`/api/messages/get?sender_id=${currentUser}&receiver_id=${partner}`)
+            .then(res => res.json()).then(msgs => {
+                let area = document.getElementById('msgArea');
+                area.innerHTML = msgs.map(m => `<div class="msg-bubble ${m.sender_id === currentUser ? 'outgoing' : 'incoming'}">${m.text}</div>`).join('');
+            });
+        }
+    </script>
+</body>
+</html>
+    """
+
+@app.route('/api/messages/send', methods=['POST'])
+def send_message():
+    d = request.json
+    with get_db() as conn:
+        conn.execute("INSERT INTO messages (sender_id, receiver_id, text, is_audio, time) VALUES (?, ?, ?, ?, ?)",
+                     (d['sender_id'], d['receiver_id'], d['text'], d['is_audio'], datetime.now().strftime('%H:%M')))
+    return jsonify({'success': True})
+
+@app.route('/api/messages/get', methods=['GET'])
+def get_messages():
+    s, r = request.args.get('sender_id'), request.args.get('receiver_id')
+    with get_db() as conn:
+        msgs = conn.execute("SELECT * FROM messages WHERE (sender_id=? AND receiver_id=?) OR (sender_id=? AND receiver_id=?)", (s, r, r, s)).fetchall()
+    return jsonify([dict(m) for m in msgs])
+
+if __name__ == '__main__':
+    app.run(host='0.0.0.0', port=5000)
